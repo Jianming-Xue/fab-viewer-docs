@@ -45,10 +45,10 @@ msg_kinds:
     regex: 'Command mailbox name:'   # 两个条件都命中，才打标签、才修正 SERVER_ID
   # 调用通道两对 + XML 的等待行 / 出错行（CALL_WAIT / CALL_ERR）
   - kind: CALL_REQ
-    regex: 'IntUtil::sendMessage:### xmlData for sending to (\S+)'
+    regex: 'IntUtil::sendMessage:### xmlData for sending to ([^\s:]+)'   # 系统名不含冒号；行尾的 : 是分隔符，不能吃进 CALL_SYS
     capture: CALL_SYS
   - kind: CALL_RSP
-    regex: 'IntUtil::sendMessage:### Received Message from (\S+)'
+    regex: 'IntUtil::sendMessage:### Received Message from ([^\s:]+)'
     capture: CALL_SYS
   # XML 通道的等待行 / 出错行。有 req 无 rsp 是两类合法现象：wait=0 不等回复、
   #   出错走 ERROR 行。CALL_ERR 判据只取前缀 —— 错误形态会变（当前见到 Timeout(175-5)），不抓全；
@@ -56,10 +56,10 @@ msg_kinds:
   #   等待秒数不落字段：等 / 不等用 CALL_NOWAIT（:0，行尾锚定，先判）/ CALL_WAIT（>0）两个标签表达。
   #   RTD / SPC 通道永远等待对方处理结束（无 NOWAIT），其错误 / 超时行形态待现场样料后补规则：同一 kind 加 regex 即可。
   - kind: CALL_NOWAIT
-    regex: 'IntUtil::sendMessage:### Waiting time for (\S+):0$'
-    capture: CALL_SYS
+    regex: 'IntUtil::sendMessage:### Waiting time for ([^\s:]+):0$'
+    capture: CALL_SYS                  # 系统名不含冒号；等待秒数前的 : 是分隔符，不能吃进 CALL_SYS
   - kind: CALL_WAIT
-    regex: 'IntUtil::sendMessage:### Waiting time for (\S+):\d+'
+    regex: 'IntUtil::sendMessage:### Waiting time for ([^\s:]+):\d+'
     capture: CALL_SYS
   - kind: CALL_ERR
     regex: 'IntUtil::sendMessage:ERROR -'
@@ -85,14 +85,16 @@ msg_kinds:
   - kind: LOCK_END
     regex: '\bLOCK (?P<OBJ>\w+) OBJECT END(?:\s+\w+:(?P<ID>\S+))?'
     capture: {OBJ: LOCK_OBJ, ID: LOCK_ID}
-  # MES 业务错误行：只覆盖 Error(...)，Oracle 的 ORA- 行不打标签
+  # MES 业务错误行：判据锚到 ERROR - Error(...)，裸 Error(...) 不打标签（避免 ORA- / 描述性文字误命中）
   - kind: RULE_ERR_LINE
-    regex: 'Error\(([^)]+)\)'
+    regex: 'ERROR - Error\(([^)]+)\)'
     capture: ERR_CODE
     match_all: true                  # 一行可多个 ⇒ 全部收进多值字段
-  # 业务结果行：判据只取执行器方法名的共同后缀，等号之后的值原样落字段
+    scan_regex: 'Error\(([^)]+)\)'   # 取值仍只取括号里的码，不带 ERROR - 前缀
+  # 业务结果行：全额锚到 FwSrvExecuteRuleTxn，等号前后空格都放开；
+  #   不锁行尾 —— 结果值后可能带 (1) 之类的尾注，\S+ 遇空白自停即可
   - kind: RULE_REPLY
-    regex: 'ExecuteRuleTxn::store:rule reply =\s*(\S+)\s*$'
+    regex: 'FwSrvExecuteRuleTxn::store:rule reply\s*=\s*(\S+)'
     capture: RULE_RESULT
   # 内部 Rule 调用起止：名字进 INNER_RULE_NAME、不进标签。
   #   注意前缀是小写 f 开头的 fwsrvExecServerRule，与大写 F 的 FwSrvExecuteRuleTxn 不是同一个方法名。

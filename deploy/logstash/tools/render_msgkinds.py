@@ -134,7 +134,13 @@ def build_rule(rule: dict, first: bool) -> str:
         lines.append("      tag_on_failure => []")
         lines.append("    }")
     elif isinstance(cap, dict):
-        pat = to_logstash_grok(rule["regex"])
+        # 捕获组 → 目标字段名的映射（如 LOCK 的 OBJ→LOCK_OBJ / ID→LOCK_ID）：
+        # 先把正则里的 (?P<源> 换成 (?P<目标>，再转 Oniguruma 语法。
+        # 写字符串 capture 的字段是第 1 组，这里按名字精确换，别漏。
+        pat = rule["regex"]
+        for src, dst in cap.items():
+            pat = pat.replace("(?P<%s>" % src, "(?P<%s>" % dst)
+        pat = to_logstash_grok(pat)
         lines.append("    grok {")
         lines.append('      match => { "LOG_BODY" => "%s" }' % esc_in_string(pat))
         lines.append("      tag_on_failure => []")
