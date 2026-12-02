@@ -63,8 +63,15 @@ TAIL = """  else {
 
 
 def esc_in_string(s: str) -> str:
-    """conf 双引号字符串里的反斜杠要写成两个：\\S 落成 \\\\S。"""
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    """conf 双引号字符串：反斜杠原样保留（Logstash 解析后原样传给 grok / ruby），
+    只转义双引号。
+
+    坑：早期这里把反斜杠加倍（\\S → \\\\S），结果 grok match 收到的是字面 \\S，
+    \\d / \\w / \\S / \\s 全部匹配失败（判据用 esc_in_regex 走单反斜杠正常，
+    所以标签能打、字段抓不到）。实测 Logstash 8.x/9.x 的 conf 双引号串不做反斜杠
+    反转义，写单反斜杠即正确。
+    """
+    return s.replace('"', '\\"')
 
 
 def esc_in_regex(s: str) -> str:
