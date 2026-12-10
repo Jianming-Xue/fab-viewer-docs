@@ -65,3 +65,11 @@
 !/docs/模块6-用户与安全管理/02-角色管理.md
 !/docs/模块6-用户与安全管理/03-用户管理.md
 !/docs/模块6-用户与安全管理/04-Login History.md
+
+# ── 模块 3：性能报告（只放行下面逐条列出的文件） ──
+!/docs/模块3-性能报告/
+/docs/模块3-性能报告/*
+!/docs/模块3-性能报告/00-模块概览.md
+!/docs/模块3-性能报告/01-MES Server性能报告.md
+!/docs/模块3-性能报告/02-MES Rule性能报告.md
+!/docs/模块3-性能报告/03-MES Server Loading报告.md
