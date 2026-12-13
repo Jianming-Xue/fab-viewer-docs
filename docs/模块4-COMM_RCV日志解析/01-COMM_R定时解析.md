@@ -4,8 +4,8 @@
 |---|---|
 | 模块 | 模块 4 · COMM_RCV 日志解析 |
 | 使用者 | 后台定时任务（无页面入口） |
-| 状态 | 草稿 |
-| 版本 | v0.1.0 |
+| 状态 | **定稿** |
+| 版本 | v1.0.0 |
 
 **入口**：定时任务，无 UI。
 
@@ -21,8 +21,6 @@
 | 输入 | 行索引 `mes-log-line-*` 中 `SERVER_CATEGORY = COMM_RCV` + `MSG_KIND = COMM_R`（`::R::` 收到行）的文档 |
 | 输出 | `mes-log-comm-{yyyy.MM}` 一篇一行、与源行 **1:1** |
 | 不做什么 | 不做块、不做轨迹、不改行文档；`COMM_S` / `COMM_P` / 业务族一律不碰 |
-
-**为什么单独建索引**：行文档是「写一次不改」的事实底稿，解析结果是派生产物、会重跑；两者分库，解析逻辑改动不影响底稿，也方便给展示页一个窄而固定的查询面。
 
 ---
 
@@ -41,8 +39,6 @@
 
 ### 2.2 三类判据
 
-> **⚠️ 待更新（2026-12-13，用户口述）**：用户明确「Log Body 的判断没那么简单，稍后更新」。下面这张三类判据表是**临时版**，仅记了三个 Callback 前缀的字面量相等比较；真实判据更复杂（可能有更多变体 / 嵌套 / 前缀之外的条件），**等用户给完整规则后重写本节**，并连带复核 §2.3、§3、§6 兜底表。**在更新前不要按此表定稿或实现。**
-
 判据是本行 `LOG_BODY` 开头的 **Callback 前缀**，按**整段字面量**相等比较，第一个命中即停：
 
 | 顺序 | `LOG_BODY` 开头字面量 | `COMM_R_TYPE` | 语义 |
@@ -51,29 +47,35 @@
 | 2 | `Api2RequestCallback:onCmMsg Received:` | `API2` | 外部系统请求（带 Api2） |
 | 3 | `ReplyCallback:onCmMsg Received:` | `REPLY` | 本系统发出后收到的回复 |
 
-> 三类前缀互不重叠（`Request` / `Api2Request` / `Reply` 三个不同 token），相等比较不会串。**只有这三类**：都不命中的 `COMM_R` 行**不落库**（见 §六第 1 条）。
+> 三类前缀互不重叠（`Request` / `Api2Request` / `Reply` 三个不同 token），相等比较不会串。`COMM_R` 不止这三类，本次只处理 **API2 / XML / REPLY**，其余族不落库（§六第 1 条）。REPLY 只识别 `ReplyCallback:` 前缀、不看消息体（消息体取值只对 API2 / XML，见 §三）。
 
 ### 2.3 三类处理表
 
-| 族 | 是否解析 | 线索字段（§3 临时版，待重写） | 落到字段 |
+| 族 | 是否解析 | 线索字段 | 落到 `SOURCE_REQ` 的值 |
 |---|---|---|---|
-| `XML` | 解析 | `<rvHeader><source><application>` 的标签文本（如 `H1.EAP`） | `SOURCE_REQ` |
-| `API2` | 解析 | 请求头的 `msgTag` 值 | `SOURCE_REQ` |
-| `REPLY` | **不解析** | — | `SOURCE_REQ` 留空，只落 `COMM_R_TYPE` |
+| `XML` | 解析 | `<rvHeader><source><application>` 的标签文本（如 `H1.EAP`） | **原封保留**标签文本（`H1.EAP` → `H1.EAP`、`H2.EAP` → `H2.EAP`），同名系统跨站点天然分作两个值 |
+| `API2` | 解析 | 请求头的 `msgTag` 值 | `POLLSRVdefault` → `POLL`，其余（含取不到）→ `IUI` |
+| `REPLY` | **不解析** | — | 留空，只落 `COMM_R_TYPE` |
 
-两类都**落到同一个字段 `SOURCE_REQ`（请求的系统来源）**——线索字段是 msgTag / application，最终要映射成系统来源标识（`IUI` / `AMA` / `EAP` / `MCS` / `POLL` 等，开放集合），具体映射规则待后续给定（§3 ⚠️）；REPLY 空。字段名不区分来源，族靠 `COMM_R_TYPE` 区分。
+两类都**落到同一个字段 `SOURCE_REQ`（请求的系统来源）**：XML 为 `application` 标签**原文**（如 `H1.EAP` / `H2.EAP`）、API2 为 `POLL` / `IUI` 等，开放集合、按数据实际值动态生成；取值规则见 §3。REPLY 空。字段名不区分来源，族靠 `COMM_R_TYPE` 区分。
 
 ---
 
 ## 三、取字段口径
 
-> **⚠️ 待更新（2026-12-13，用户口述）**：用户明确「API2 和 XML 填什么值取决于后续的解析规则」。本节 §3.1（API2 取 `msgTag`）/ §3.2（XML 取 `rvHeader/source/application`）是**临时版**——落库字段名 `SOURCE_REQ` 已定，但**具体填什么值、按什么规则取，要等后续解析规则定了再重写本节**，连带复核 §4.2 字段说明、§6 兜底表、概览关键口径表。**在更新前不要按本节取值定稿或实现。**
+**`SOURCE_REQ` 语义**：表示**请求的系统来源**，开放集合、按数据实际值动态生成，作为展示层设计依据。两族取值方式不同：**XML 原封保留** `application` 标签文本（如 `H1.EAP` / `H2.EAP`），不截断、不加配置判据，见 §3.2；**API2** 取 `msgTag` 后按映射规则归类（`POLLSRVdefault` → `POLL`、其余 → `IUI`），见 §3.1。REPLY 族无请求来源、保持留空。
 
-**`SOURCE_REQ` 语义（已定）**：表示**请求的系统来源**，暂定候选 `IUI` / `AMA` / `EAP` / `MCS` / `POLL` 等（开放集合、会扩展；示例值来自业务方 2026-12-13 口述，作为展示层设计依据）。§3.1 的 `msgTag`、§3.2 的 `application`（如 `H1.EAP`）是**定位系统来源的线索字段**，不是最终落库值——最终落 `SOURCE_REQ` 的应是系统来源标识（如 `EAP`）。**如何从线索映射到系统来源标识，属后续解析规则，待给定后重写本节**；REPLY 族无请求来源、保持留空。
-
-**共同前提**：所有取值都在本行 `LOG_BODY` 上做，不回源文件、不跨行。剥掉 `... ::R:: ` 前缀后的本体作为输入串 `S`。取不到一律留空，不截断、不打 MISS（同 `06` 附录A §六）。
+**共同前提**：所有取值都在本行 `LOG_BODY` 上做，不回源文件、不跨行。**两族（API2 / XML）取值起点相同**——都从 `... Received: DATA = ` **之后**的那段 Rule Message 作为输入串 `S`；`DATA = ` 前的 Callback 头只用于 §2.2 分类、不进取值。不套用 `06` 附录A 的 `FwEventManager:message to process: :>>L` 剥壳字面量（通信族的锚点是 `Received: DATA = `）。取不到一律留空，不截断、不打 MISS（同 `06` 附录A §六）。
 
 ### 3.1 API2 — `msgTag`
+
+**完整真实样例**：
+
+```text
+2026/10/08 12:09:49.756	fab5mesuat-227566	::R::	Api2RequestCallback:onCmMsg Received: DATA = >>L FwSrvExecuteRuleTxn msgTag=POLLSRVdefault ruleName=RESETCONSTRAINTDAILYWAFERCOUNT attributes={ { class=ASSOC { class=A1 "PARAMETER" } { class=A1 "VALUE" } } { "TID" "fab5mesuat_227246_RESETCONSTRAINTDAILYWAFERCOUNT_20261008120949" } }
+```
+
+剥壳锚点：`Api2RequestCallback:onCmMsg Received: DATA = ` **之后**才是 Rule Message（`>>L FwSrvExecuteRuleTxn ...`）；**不要套用附录A 的 `FwEventManager:message to process: :>>L` 剥壳字面量**。本条里 `msgTag=POLLSRVdefault`，其后是 `ruleName` 与 `attributes`。
 
 按**等号定位法**（`06` 附录A §2.1）从 `S` 里取 `msgTag`：
 
@@ -83,24 +85,32 @@
 
 | 项 | 值 |
 |---|---|
-| 输入样例 | `msgTag=_INBOX.0A14232E.5C00D2590D367AF20D.1 ruleName=AMAJPJIJORULE attributes={ … }` |
-| 取到（线索值） | `_INBOX.0A14232E.5C00D2590D367AF20D.1` → 待映射为系统来源标识再落 `SOURCE_REQ` |
+| 输入样例 1 | `msgTag=POLLSRVdefault ...` → 取到 `POLLSRVdefault` → `SOURCE_REQ = POLL` |
+| 输入样例 2 | `msgTag=_INBOX.0A14232E.5C00D2590D367AF20D.1 ...` → 取到该值 → 不等于 `POLLSRVdefault` → `SOURCE_REQ = IUI` |
 
-**为什么用等号定位、不按空格全切**：`msgTag` 的值本身可能含点、不含空格，但同一请求头里 `ruleName="EAPReqJobInEx"` 这类值带引号、带空格——按空格全切会把后续结构切坏。等号定位只回退 key 起点，不切 value。
+**取到 `msgTag` 后的映射**：
+
+| 取到的 `msgTag` | `SOURCE_REQ` |
+|---|---|
+| 恰为 `POLLSRVdefault` | `POLL` |
+| 其余任意值（含取不到） | `IUI` |
+
+API2 族的 `SOURCE_REQ` 恒非空；§6 第 2/3 条据此处理。
 
 ### 3.2 XML — `application`
 
-`S` 是一段 XML（`<msg>…</msg>`，可能嵌在 `attributes` 的 `XMLDATA` 里，也可能就是裸 XML）。只取一个标签：
+`S`（＝`Received: DATA = ` 之后那段，同 §三共同前提）是一段 XML（`<msg>…</msg>`，可能嵌在 `attributes` 的 `XMLDATA` 里，也可能就是裸 XML）。只取一个标签：
 
 ```
 XPath：/msg/rvHeader/source/application
 取法：取该节点的文本内容（text），不是属性
+落库：文本原封保留（如 H1.EAP → H1.EAP），不截断点号、不加配置判据
 ```
 
 | 项 | 值 |
 |---|---|
-| 输入样例（业务方给料原文） | `<msg><rvHeader><source><application>H1.EAP</application><msgBus>TibRv</msgBus><domain>H1</domain><address>H1.PRD.EAP.EDKB101</address></source><destination><application>H1.MES</application>…</destination></rvHeader><msgHeader>…</msgHeader><msgBody>…</msgBody></msg>` |
-| 取到（线索值） | `H1.EAP` → 待映射为系统来源标识（如 `EAP`）再落 `SOURCE_REQ` |
+| 输入样例 | `<msg><rvHeader><source><application>H1.EAP</application><msgBus>TibRv</msgBus><domain>H1</domain><address>H1.PRD.EAP.EDKB101</address></source><destination><application>H1.MES</application>…</destination></rvHeader><msgHeader>…</msgHeader><msgBody>…</msgBody></msg>` |
+| 落 `SOURCE_REQ` | `H1.EAP` → **原封保留** `H1.EAP`（不截断点号）；`H2.EAP` → `H2.EAP`——两者即两个不同系统来源 |
 
 **两个必须避开的坑**：
 
@@ -121,13 +131,13 @@ XPath：/msg/rvHeader/source/application
 
 | 项 | 内容 |
 |---|---|
-| 索引名（**已确认**） | `mes-log-comm-{yyyy.MM}`，每月一个 |
+| 索引名 | `mes-log-comm-{yyyy.MM}`，每月一个 |
 | 模板名 | `mes-log-comm` |
 | 读别名 | `mes-log-comm-read`（写在模板里，查询侧只认别名） |
 | 写别名 | 不设，写入直接指定当月索引名 |
 | 环境区分 | 索引名不带环境段，环境由框架 `prefix` 前置区分（同 `09`） |
 | `dynamic` | `strict` |
-| ISM（**已确认**） | **共用 `mes-log-exec-keep`**：在该策略的 `ism_template` 加一条 `mes-log-comm-*` 模式（`priority` 100），其余不动——hot 0~360d、360d 起只读不删；**不新建策略**（同 `09` §二结果索引共用做法） |
+| ISM | **共用 `mes-log-exec-keep`**：在该策略的 `ism_template` 加一条 `mes-log-comm-*` 模式（`priority` 100），其余不动——hot 0~360d、360d 起只读不删；**不新建策略**（同 `09` §二结果索引共用做法） |
 
 ### 4.2 字段表
 
@@ -141,31 +151,29 @@ XPath：/msg/rvHeader/source/application
 | `SERVER_CATEGORY` | keyword | 源行 | `COMM_RCV` |
 | `SERVER_NUMBER` | keyword | 源行 | `1` |
 | `COMM_R_TYPE` | keyword | §二判定 | `XML` / `API2` / `REPLY`（封闭三值） |
-| `SOURCE_REQ` | keyword | §3（线索见 §3.1 / §3.2） | **请求的系统来源**，候选 `IUI` / `AMA` / `EAP` / `MCS` / `POLL` 等（开放、可扩展），作展示层筛选依据。线索字段为 msgTag / application，具体映射待后续解析规则；REPLY 留空 |
+| `SOURCE_REQ` | keyword | §3（取值见 §3.1 / §3.2） | **请求的系统来源**。XML：原封保留 `application` 标签文本（如 `H1.EAP` / `H2.EAP`，不截断、不配判据，见 §3.2）；API2：`POLLSRVdefault` → `POLL`、其余 → `IUI`（见 §3.1）；REPLY 留空。开放集合、按数据实际值动态生成，作展示层筛选依据 |
 
 **不落 `LOG_RAW` / `LOG_BODY` 原文**：正文仍在行文档里，展示页要原文用 `LINE_ID` 回查行索引，避免在两处各存一份。
 
 ### 4.3 `_id` 与幂等
 
-`_id = 源行的 `_id``——一条 `COMM_R` 行对应一篇 comm 文档，天然 1:1。重跑用 `index`（覆盖写）即可幂等：同一源行反复解析结果一致，不会产生重复文档。
-
-> 这条同时决定了「不需要进度游标」：每轮重扫一段时间窗，靠 `_id` 覆盖去重，跨轮重扫不写重复（同 `06` 的「跨轮接受重扫不加游标字段」）。
+`_id = 源行的 `_id``——一条 `COMM_R` 行对应一篇 comm 文档，天然 1:1。重跑用 `index`（覆盖写）即可幂等：同一源行反复解析结果一致，不会产生重复文档。每轮重扫一段时间窗靠 `_id` 覆盖去重、跨轮不写重复，因此不设进度游标（同 `06` 的「跨轮接受重扫不加游标字段」）。
 
 ---
 
 ## 五、定时机制
 
-**范式：A · 固定时间窗重扫 + `_id` 覆盖幂等，不存游标**（已拍板）。本文是纯投影——同一行反复解析结果恒定，重扫安全且廉价；周期设计只求「不漏行」，不必像告警服务那样为「扫重了有代价」设追赶档和硬顶。
+**范式：固定时间窗重扫 + `_id` 覆盖幂等，不存游标**。同一行反复解析结果恒定，重扫安全且廉价；周期设计只求不漏行，不设追赶档和硬顶。
 
-### 5.1 参数（已定）
+### 5.1 参数
 
-| 项 | 值 | 理由 |
-|---|---|---|
-| 触发周期 | **30 秒** | 本功能是**监控**，要快发现；比告警监控的 3 分钟短 |
-| 右端（可见水位） | `now − 10s` | 写进行索引返回成功 ≠ 马上可查，回退 10 秒等索引刷新（同告警 02） |
-| 左端 | `now − 10s − 1分钟` | 可见水位再往回 1 分钟 |
-| 窗口宽度 | **60 秒**，左闭右开 | 周期 30 秒 ⇒ **轮轮重叠 30 秒**（重叠一半） |
-| 回退量 / 窗口宽 | 10s / 60s | 与索引刷新间隔一起调；调大只是整条链往后平移，不改变窗口宽与重叠比 |
+| 项 | 值 |
+|---|---|
+| 触发周期 | **30 秒**，监控要快发现 |
+| 右端（可见水位） | `now − 10s`，回退 10 秒等索引刷新（写成功 ≠ 马上可查，同告警 02） |
+| 左端 | `now − 10s − 1分钟` |
+| 窗口宽度 | **60 秒**左闭右开，周期 30 秒 ⇒ **轮轮重叠 30 秒**（重叠一半） |
+| 回退量 / 窗口宽 | 10s / 60s，与索引刷新间隔一起调；调大只平移整条链，不改变窗口宽与重叠比 |
 
 ### 5.2 窗口怎么走
 
@@ -177,7 +185,7 @@ XPath：/msg/rvHeader/source/application
 10:01:00 轮 → [10:00:50, 10:01:50)
 ```
 
-每轮窗口宽 60 秒、相邻两轮起点差 30 秒 ⇒ 重叠 30 秒。**重叠段会被重扫，靠 `_id` 覆盖去重，不产生重复文档**——这正是选 A 的好处：不怕重扫，重叠就是防漏的冗余。
+每轮窗口宽 60 秒、相邻两轮起点差 30 秒 ⇒ 重叠 30 秒。**重叠段会被重扫，靠 `_id` 覆盖去重，不产生重复文档**——重叠即防漏的冗余。
 
 ### 5.3 每轮动作
 
@@ -191,7 +199,7 @@ XPath：/msg/rvHeader/source/application
 | 6 | 写 `mes-log-comm-{yyyy.MM}`（按 `LOG_TIME` 选月），`_id = LINE_ID`、**覆盖写** |
 | 7 | `COMMIT`（放行锁）；**不写任何游标** |
 
-**过滤 / 写入 / 幂等 / 进度 / 锁**五条口径：
+**过滤 / 写入 / 幂等 / 进度 / 锁**：
 
 | 项 | 内容 |
 |---|---|
@@ -199,11 +207,11 @@ XPath：/msg/rvHeader/source/application
 | 写入 | 按 `LOG_TIME` 选月索引，`_id = LINE_ID`、覆盖写 |
 | 幂等 | 靠 `_id` 覆盖，重叠段重扫不重复 |
 | 进度 | **不存游标**：窗口跟着 `now` 算、不依赖上一轮结果，无需持久化扫描进度 |
-| 锁 | **必须加 `FvTurn` 行锁**（已确认）：跨机互斥 + 同机防重入，见下 |
+| 锁 | **必须加 `FvTurn` 行锁**：跨机互斥 + 同机防重入，见下 |
 
 #### 5.3.1 `FvTurn` 轮次锁（只做互斥，不做游标）
 
-**关键区分**：本文**加轮次锁，但锁只用来互斥，不存、不推 `CursorTs`**。告警 02 / 派生 06 的 `FvTurn` 行是「锁 + 游标」合一——它们追「扫到哪了」这种跨轮状态；本文窗口跟着 `now` 算、轮轮重叠、靠 `_id` 覆盖，没有游标可推。**所以 `CursorTs` 一列本文完全不用**，别照抄那两篇的推游标 SQL。
+本文**加轮次锁，但锁只用来互斥，不存、不推 `CursorTs`**——窗口跟着 `now` 算、轮轮重叠、靠 `_id` 覆盖，没有游标可推，**`CursorTs` 一列不用**。
 
 | 项 | 口径 |
 |---|---|
@@ -233,19 +241,15 @@ COMMIT;
 | 事务范围 | 只包本轮扫描与写 OS；锁从 ① `SELECT` 持到 `COMMIT` |
 | 抢不到 | 返回 0 行 = 别人在跑，**本轮整轮跳过**（事务直接结束）；不排队、不补跑——带 `SKIP LOCKED` 才不会锁释放后排队跑第二遍、造成周期漂移 |
 | 同机防重入 | cron 固定速率触发，上一轮没完下次照样来 ⇒ 进程内「正在跑就跳过本次触发」标记（与跨机锁两层） |
-| 一轮跑过 30 秒 | 持锁跨过下一个刻度，那个刻度被跳过；**无需收敛**——窗口跟着 `now` 算，下一轮照样覆盖那段时间 |
+| 一轮跑过 30 秒 | 持锁跨过下一个刻度，那个刻度被跳过；窗口跟着 `now` 算，下一轮照样覆盖那段时间 |
 | 崩溃 | Oracle 行锁随事务回滚自动释放，下一轮别的节点直接接管，无主备切换 |
 | 不引分布式锁 | 进程崩了事务回滚、行锁自动释放，不需要 Redis 租约与接管 |
 
-**为什么加了锁却没有硬顶**：告警 02 设 18 分钟追赶硬顶，是因为它游标链不重扫、积压必须限量；本文轮轮重叠、`_id` 覆盖，单轮跑过 30 秒只是跳过一个刻度，**不产生积压**，所以不需要追赶档和硬顶。
+### 5.4 窗口宽度的防漏机制
 
-### 5.4 为什么窗口只留 1 分钟
-
-监控求快，30 秒一轮、窗口 60 秒，靠两点保证不漏：
+30 秒一轮、窗口 60 秒，靠两点保证不漏：
 1. **右端回退 10 秒**覆盖「写入到可查」的索引刷新延迟；
-2. **窗口宽 = 2 × 周期**，每轮把上一轮的后半段（30 秒）重扫一遍。即使某一轮因短暂抖动没扫到某行，下一轮的窗口仍覆盖那一行，重扫补上——代价只是多查一次，幂等兜底。
-
-> 与告警 02 的区别：那边是「下一轮起点＝上一轮终点」的游标链、不重扫，所以要设 18 分钟硬顶防积压；本文窗口跟着 `now` 走、轮轮重叠，**不需要硬顶**——单轮跑过 30 秒只是让下一轮触发被跳过，下一轮窗口照样覆盖那段时间。
+2. **窗口宽 = 2 × 周期**，每轮把上一轮的后半段（30 秒）重扫一遍；某轮因抖动没扫到的行，下一轮窗口仍覆盖、重扫补上。
 
 ---
 
@@ -254,19 +258,10 @@ COMMIT;
 | # | 情形 | 处理 |
 |---|---|---|
 | 1 | 三类前缀都不命中 | **不落库**（跳过该行，不写 comm 索引）。`COMM_R_TYPE` 只有三值、无兜底族；新族不会被识别，但本索引只服务这三类 |
-| 2 | API2 无 `msgTag=` | `SOURCE_REQ` 留空，`COMM_R_TYPE = API2` 不变 |
-| 3 | `msgTag =` 中有空格（`=` 不紧贴 key） | 按附录A §六：该 `=` 取到空 key ⇒ 取不到，`SOURCE_REQ` 留空 |
+| 2 | API2 无 `msgTag=`（取不到值） | `SOURCE_REQ = IUI`（同"其余兜底"，§3.1），`COMM_R_TYPE = API2` 不变 |
+| 3 | `msgTag =` 中有空格（`=` 不紧贴 key） | 按附录A §六：该 `=` 取到空 key ⇒ 取不到 ⇒ `SOURCE_REQ = IUI`（同第 2 条） |
 | 4 | XML 解析失败 / 找不到该 XPath | `SOURCE_REQ` 留空，`COMM_R_TYPE = XML` 不变 |
 | 5 | XML 里 `application` 有多个 | 只取 `rvHeader/source` 下那个，其余忽略（§3.2 坑点 1） |
 | 6 | 同一源行被重扫 | `_id` 覆盖，不产生重复文档 |
 
-**统一语义**：取不到就留空，不截断、不打 MISS 标记——缺失是常态，截断会产出「半真半假」的值，比空值更难查（同 `06` 附录A §六）。
-
----
-
-## 七、待确认点
-
-1. **§2.2 Log Body 三类判据**：临时版，待用户给完整规则后重写（见 §2.2 顶部 ⚠️）。
-2. **§3 取值口径**：API2 / XML 填什么值取决于后续解析规则，现为临时版，待规则定了重写（见 §3 顶部 ⚠️）。字段名 `SOURCE_REQ` 已定、不受影响。
-
-> 其余口径（扫描周期 / 窗口、FvTurn 锁、ISM、`OTHER` 族）已于 2026-12-13 逐条拍板，从本节移除；结论见 §五、§5.3.1、§4.1、§2.2。
+**兜底语义**：**API2 恒有来源**——取到 `POLLSRVdefault` 归 `POLL`、其余（含取不到）归 `IUI`，不出现空值（§3.1 / §6 第 2、3 条）。**XML 取不到 / 解析失败则留空**（§6 第 4 条），不截断、不打 MISS 标记（同 `06` 附录A §六）。REPLY 无来源、留空。
