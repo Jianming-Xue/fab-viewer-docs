@@ -74,3 +74,11 @@
 !/docs/模块3-性能报告/01-MES Server性能报告.md
 !/docs/模块3-性能报告/02-MES Rule性能报告.md
 !/docs/模块3-性能报告/03-MES Server Loading报告.md
+!/docs/模块3-性能报告/04-MES TXN Loading Report.md
+!/docs/模块3-性能报告/05-MES TXN Loading Balance Report.md
+
+# ── 模块 4：COMM_RCV 日志解析 ──
+!/docs/模块4-COMM_RCV日志解析/
+/docs/模块4-COMM_RCV日志解析/*
+!/docs/模块4-COMM_RCV日志解析/00-模块概览.md
+!/docs/模块4-COMM_RCV日志解析/01-COMM_R定时解析.md
